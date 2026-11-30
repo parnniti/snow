@@ -468,15 +468,24 @@ function makeCommand(name, kind) {
         }
         case 'assign': {
           if (!args[0]) throw new Error(`usage: ${BIN} ${name} assign <NUMBER|sys_id> [--to me|NAME] [--group NAME]`);
+          // Send sys_ids, not names: a name that does not match exactly one record (renamed user, stale
+          // cached name, two people with the same name) is stored as a dangling reference and shows as "".
+          // The expected display names come from fresh lookups and are checked against the result.
           const fields = {};
-          if (opts.group) fields.assignment_group = (await findOne(ctx, 'sys_user_group', opts.group, ['name'])).name;
+          const expect = {};
+          if (opts.group) {
+            const group = await findOne(ctx, 'sys_user_group', opts.group, ['name']);
+            fields.assignment_group = group.sys_id;
+            expect.assignment_group = group.name;
+          }
           if (opts.to || !opts.group) {
-            const who = !opts.to || opts.to === 'me' ? await currentUser(ctx) : await findOne(ctx, 'sys_user', opts.to, ['name', 'user_name', 'email']);
-            fields.assigned_to = who.name;
+            const who = !opts.to || opts.to === 'me' ? await currentUser(ctx, { refresh: true }) : await findOne(ctx, 'sys_user', opts.to, ['name', 'user_name', 'email']);
+            fields.assigned_to = who.sys_id;
+            expect.assigned_to = who.name;
           }
           const rec = await update(ctx, kind.table, args[0], fields);
-          mustApply(fields, rec);
-          log(`${rec.number}: ${[fields.assignment_group && `group ${rec.assignment_group}`, fields.assigned_to && `assigned to ${rec.assigned_to}`].filter(Boolean).join(', ')}`);
+          mustApply(expect, rec);
+          log(`${rec.number}: ${[expect.assignment_group && `group ${rec.assignment_group}`, expect.assigned_to && `assigned to ${rec.assigned_to}`].filter(Boolean).join(', ')}`);
           return outputMode(opts, 'table') === 'json' ? printJSON(rec) : undefined;
         }
         case 'state': {

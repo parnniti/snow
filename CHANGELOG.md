@@ -6,6 +6,14 @@ version is 0.x, a minor bump may change output or defaults.
 Upgrade with `snow update` (0.4.0 and later). From 0.1.0 or 0.2.0, which have no `update` command, run
 `npm install -g @parnniti/snow@latest` once.
 
+## 0.8.6 - 2026-11-30
+
+### Fixed
+- `assign` failed with `did not apply assigned_to="…" (still "")` after your ServiceNow display name
+  changed. It sent the user's name, which was cached at login; a name that matches no user is stored as
+  an empty reference. `assign` now sends sys_ids, re-reads the signed-in user each time, and checks the
+  result against the current name. Run `assign` again to fix a task that shows as unassigned.
+
 ## 0.8.5 - 2026-11-20
 
 ### Changed
