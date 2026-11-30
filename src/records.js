@@ -320,6 +320,28 @@ function warnUnapplied(sent, rec) {
   for (const u of unappliedFields(sent, rec)) log(`warning: ${u.field} is "${u.now}" after the write (sent "${u.sent}"); ServiceNow did not apply it`);
 }
 
+// Reference fields that commonly get a person or group name. Writing an unmatched name stores it as a
+// dangling reference (display value ""), so names are looked up first and sent as sys_ids.
+const REF_LOOKUPS = {
+  assignment_group: ['sys_user_group', ['name']],
+  assigned_to: ['sys_user', ['name', 'user_name', 'email']],
+  caller_id: ['sys_user', ['name', 'user_name', 'email']],
+  requested_by: ['sys_user', ['name', 'user_name', 'email']],
+};
+
+/** Replace names in reference fields with sys_ids (in place); returns { field: expected display name }. */
+async function resolveRefs(ctx, fields) {
+  const expect = {};
+  for (const [field, [table, keys]] of Object.entries(REF_LOOKUPS)) {
+    const value = fields[field];
+    if (typeof value !== 'string' || value === '') continue;
+    const hit = value === 'me' && table === 'sys_user' ? await currentUser(ctx, { refresh: true }) : await findOne(ctx, table, value, keys);
+    fields[field] = hit.sys_id;
+    expect[field] = hit.name;
+  }
+  return expect;
+}
+
 function mustApply(sent, rec, hint = '') {
   const bad = unappliedFields(sent, rec);
   if (bad.length) {
@@ -446,16 +468,20 @@ function makeCommand(name, kind) {
           if (!kind.create) throw new Error(`${BIN} ${name} create is not supported; ${kind.table} records come from their parent flow`);
           const fields = writeFields(opts, kind, true);
           if (!fields.short_description) throw new Error('create needs -t/--title (short_description)');
+          const expect = await resolveRefs(ctx, fields);
           const rec = await create(ctx, kind.table, fields);
-          warnUnapplied(fields, rec);
+          warnUnapplied(Object.fromEntries(Object.entries(fields).filter(([k]) => !(k in expect))), rec);
+          mustApply(expect, rec);
           return showWritten(opts, kind, rec);
         }
         case 'update': {
           if (!args[0]) throw new Error(`usage: ${BIN} ${name} update <NUMBER|sys_id> -s k=v`);
           const fields = writeFields(opts, kind, false);
           if (!Object.keys(fields).length) throw new Error('update needs at least one field (-s k=v, -t, --group, ...)');
+          const expect = await resolveRefs(ctx, fields);
           const rec = await update(ctx, kind.table, args[0], fields);
-          warnUnapplied(fields, rec);
+          warnUnapplied(Object.fromEntries(Object.entries(fields).filter(([k]) => !(k in expect))), rec);
+          mustApply(expect, rec);
           return showWritten(opts, kind, rec);
         }
         case 'comment': {

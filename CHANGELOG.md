@@ -6,6 +6,15 @@ version is 0.x, a minor bump may change output or defaults.
 Upgrade with `snow update` (0.4.0 and later). From 0.1.0 or 0.2.0, which have no `update` command, run
 `npm install -g @parnniti/snow@latest` once.
 
+## 0.8.7 - 2026-11-30
+
+### Fixed
+- `create` and `update` had the same problem as `assign` in 0.8.6: a person or group name that matched
+  no record (`--assignee`, `--group`, `--caller`, or `-s assigned_to=…`, `assignment_group`, `caller_id`,
+  `requested_by`) was saved as an empty reference, and the command exited 0 with only a warning. Names
+  are now looked up first and sent as sys_ids. A missing or ambiguous name fails before anything is
+  written; a reference that still does not take is an error. `me` works for the person fields.
+
 ## 0.8.6 - 2026-11-30
 
 ### Fixed
