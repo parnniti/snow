@@ -187,8 +187,9 @@ function renderRecord(ctx, kind, rec, { form, attachments, activity, approvals =
 
   // Approval steps, as the portal lists them ("Step 1: … Approved by … at …").
   if (approvals.length) {
-    const done = approvals.filter((s) => s.state === 'Approved').length;
-    printHeading('Approvals', `${done} of ${approvals.length} approved`);
+    // No "N of M": steps that are not requested yet (e.g. a later Network Approver) have no rows.
+    const count = (st, word) => approvals.filter((s) => s.state === st).length && `${approvals.filter((s) => s.state === st).length} ${word}`;
+    printHeading('Approvals', [count('Approved', 'approved'), count('Rejected', 'rejected'), count('Requested', 'waiting')].filter(Boolean).join(', ') || `${approvals.length} steps`);
     const width = lineWidth() - 5;
     approvals.forEach((s, i) => {
       const on = s.on && s.on !== rec.number ? `on ${s.on}` : '';

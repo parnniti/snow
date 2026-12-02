@@ -48,7 +48,9 @@ export async function loadApprovals(ctx, sysIds) {
   const ids = sysIds.filter((id) => SYS_ID_RE.test(id || ''));
   if (!ids.length) return [];
   try {
-    const { rows } = await list(ctx, TABLE, { query: `sysapprovalIN${ids.join(',')}^ORDERBYsys_created_on`, fields: RECORD_FIELDS, limit: 200 });
+    // Flow Designer approvals may set only document_id; legacy workflow approvals set sysapproval.
+    const query = `sysapprovalIN${ids.join(',')}^ORdocument_idIN${ids.join(',')}^ORDERBYsys_created_on`;
+    const { rows } = await list(ctx, TABLE, { query, fields: RECORD_FIELDS, limit: 200 });
     return rows;
   } catch (e) {
     if (e.name === 'ApiError' && e.status === 403) return [];

@@ -6,6 +6,13 @@ version is 0.x, a minor bump may change output or defaults.
 Upgrade with `snow update` (0.4.0 and later). From 0.1.0 or 0.2.0, which have no `update` command, run
 `npm install -g @parnniti/snow@latest` once.
 
+## 0.8.9 - 2026-12-02
+
+### Changed
+- The Approvals heading says "1 approved, 1 waiting" instead of "1 of 2 approved". Steps that are not
+  requested yet (a later Network Approver, say) have no approval rows, so the total was misleading.
+- Approvals that set only `document_id` (Flow Designer) are found too.
+
 ## 0.8.8 - 2026-12-02
 
 ### Added
