@@ -6,6 +6,14 @@ version is 0.x, a minor bump may change output or defaults.
 Upgrade with `snow update` (0.4.0 and later). From 0.1.0 or 0.2.0, which have no `update` command, run
 `npm install -g @parnniti/snow@latest` once.
 
+## 0.8.8 - 2026-12-02
+
+### Added
+- `get` shows an **Approvals** section, like the portal's "Step 1, Step 2" list: each user or group
+  approval in request order, with who approved or rejected it and when, and who a waiting group step is
+  still waiting on. Approver comments are included. The status line says who the record is awaiting
+  approval from. Catalog tasks show their request item's approvals. `-o json` adds `approvals[]`.
+
 ## 0.8.7 - 2026-11-30
 
 ### Fixed

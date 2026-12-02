@@ -36,8 +36,10 @@ Never print, log, or store the output of `snow token`; it is a live bearer token
 ## Read
 
 To understand a ticket, start with `snow -c prod task get <NUMBER>` (or `ritm get`). It prints the
-header (summary, state, requester), the main fields starting with **Short description** and
-**Description**, the full request form (requester, department, every answer), attachments, and all
+header (summary, state, requester, and who it is awaiting approval from), the main fields starting with
+**Short description** and **Description**, the approval steps (who approved and when, who a step still
+waits on; `-o json` → `approvals[]`), the full request form (requester, department, every answer),
+attachments, and all
 comments and work notes, including the parent request's. Images in comments and image attachments are
 saved locally and printed as `file:///...png`. Open those files to see screenshots; they often hold the
 error or evidence.

@@ -40,3 +40,49 @@ export async function decide(ctx, approval, decision, comment) {
   }
   return rec;
 }
+
+const RECORD_FIELDS = ['sys_id', 'sysapproval', 'approver', 'state', 'group', 'group.assignment_group', 'comments', 'sys_created_on', 'sys_updated_on'];
+
+/** Every approval row on the given records (sys_ids), any approver. Unreadable (403) → []. */
+export async function loadApprovals(ctx, sysIds) {
+  const ids = sysIds.filter((id) => SYS_ID_RE.test(id || ''));
+  if (!ids.length) return [];
+  try {
+    const { rows } = await list(ctx, TABLE, { query: `sysapprovalIN${ids.join(',')}^ORDERBYsys_created_on`, fields: RECORD_FIELDS, limit: 200 });
+    return rows;
+  } catch (e) {
+    if (e.name === 'ApiError' && e.status === 403) return [];
+    throw e;
+  }
+}
+
+/**
+ * Approval rows → steps in the order they were requested, like the portal's "Step 1, Step 2" list.
+ * A user approval is its own step; all rows of one group approval (GAPRV…) form one step.
+ * A step is Rejected if anyone rejected, Requested while anyone still has to act, else Approved
+ * (or the common state of its rows, e.g. "Not Yet Requested", "No Longer Required").
+ */
+export function approvalSteps(rows) {
+  const steps = new Map();
+  for (const r of [...rows].sort((a, b) => String(a.sys_created_on).localeCompare(String(b.sys_created_on)))) {
+    const key = r.group || `user:${r.sys_id}`;
+    if (!steps.has(key)) steps.set(key, { group: r.group ? r['group.assignment_group'] || r.group : '', on: r.sysapproval ?? '', requested: r.sys_created_on ?? '', approvers: [] });
+    steps.get(key).approvers.push({ name: r.approver ?? '', state: r.state ?? '', at: r.sys_updated_on ?? '', comments: r.comments ?? '' });
+  }
+  return [...steps.values()].map((s) => {
+    const with_ = (re) => s.approvers.filter((a) => re.test(a.state)).sort((a, b) => a.name.localeCompare(b.name));
+    const rejected = with_(/^rejected$/i);
+    const approved = with_(/^approved$/i);
+    const waitingOn = with_(/^requested$/i).map((a) => a.name);
+    const state = rejected.length ? 'Rejected' : waitingOn.length ? 'Requested' : approved.length ? 'Approved' : s.approvers[0].state;
+    const decided = rejected[0] || (state === 'Approved' ? approved[0] : undefined);
+    return {
+      ...s,
+      state,
+      approvedBy: approved.map((a) => a.name),
+      decidedBy: decided?.name ?? '',
+      decidedAt: decided?.at ?? '',
+      waitingOn,
+    };
+  });
+}

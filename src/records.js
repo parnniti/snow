@@ -6,9 +6,10 @@ import { request } from './http.js';
 import { mergeJournal, parseJournal } from './journal.js';
 import { SYS_ID_RE, create, get, list, remove, resolveSysId, unappliedFields, update } from './table.js';
 import { copyOut, deleteAttachment, listAttachments, uploadAttachment } from './attachments.js';
+import { approvalSteps, loadApprovals } from './approvals.js';
 import { fmtValue, printBlocks, printHeading, printJSON, printPairs, printRecord, printTable, printTotalNote } from './output.js';
 import { fetchImage, inlineImage, inlineProtocol } from './images.js';
-import { ago, bold, cyan, dim, humanLabel, lineWidth, stateColor, wrap, yellow } from './style.js';
+import { ago, bold, cyan, dim, green, humanLabel, lineWidth, red, stateColor, wrap, yellow } from './style.js';
 import { currentUser } from './user.js';
 import { BIN, loadConfig, resolveContext } from './config.js';
 
@@ -150,12 +151,14 @@ const COPIED = /^(\S+)'s comment\s*:\s*/;
  * Human view of one record, laid out like `gh issue view`: bold title and number, a status line, the
  * main fields with readable labels, then the request form, attachments and activity as sections.
  */
-function renderRecord(ctx, kind, rec, { form, attachments, activity, ritm, all }) {
+function renderRecord(ctx, kind, rec, { form, attachments, activity, approvals = [], ritm, all }) {
   const title = rec.summary || rec.short_description || rec.number;
   const requester = rec.requester || rec.requested_for || rec.caller_id || rec.requested_by || rec.opened_by;
+  const pending = approvals.find((s) => s.state === 'Requested');
   const status = [
     stateColor(rec.state),
     rec.priority && !/^\s*$/.test(rec.priority) ? rec.priority : '',
+    pending ? yellow(`awaiting approval from ${stepLabel(pending)}`) : '',
     requester ? `requested by ${bold(requester)}` : '',
     rec.opened_at ? `opened ${ago(rec.opened_at) || rec.opened_at}` : '',
     rec.sys_updated_on ? `updated ${ago(rec.sys_updated_on) || rec.sys_updated_on}` : '',
@@ -180,6 +183,24 @@ function renderRecord(ctx, kind, rec, { form, attachments, activity, ritm, all }
   if (pairs.length) {
     out();
     printPairs(pairs);
+  }
+
+  // Approval steps, as the portal lists them ("Step 1: … Approved by … at …").
+  if (approvals.length) {
+    const done = approvals.filter((s) => s.state === 'Approved').length;
+    printHeading('Approvals', `${done} of ${approvals.length} approved`);
+    const width = lineWidth() - 5;
+    approvals.forEach((s, i) => {
+      const on = s.on && s.on !== rec.number ? `on ${s.on}` : '';
+      const when = s.decidedAt ? `${ago(s.decidedAt)} · ${s.decidedAt}` : s.state === 'Requested' && s.requested ? `requested ${ago(s.requested) || s.requested} · ${s.requested}` : '';
+      out(`  ${i + 1}. ${bold(stepLabel(s))}  ${approvalState(s.state)}  ${dim([when, on].filter(Boolean).join(' · '))}`);
+      const lines = [];
+      if (s.group && s.decidedBy) lines.push(`${s.state.toLowerCase()} by ${s.decidedBy}`);
+      else if (s.group && s.approvedBy.length && s.state === 'Requested') lines.push(`approved by ${s.approvedBy.join(', ')}`);
+      if (s.group && s.waitingOn.length) lines.push(`waiting on ${s.waitingOn.join(', ')}`);
+      for (const a of s.approvers) if (a.comments) lines.push(...String(a.comments).split('\n'));
+      for (const l of lines.flatMap((l) => wrap(l, width))) out(`     ${dim(l)}`);
+    });
   }
 
   if (form.length) {
@@ -224,6 +245,16 @@ function renderRecord(ctx, kind, rec, { form, attachments, activity, ritm, all }
     }
     e.images.forEach((img, i) => shown.has(i + 1) || writeImage(ctx, img, i + 1, protocol));
   }
+}
+
+const stepLabel = (s) => (s.group ? `${s.group} (group)` : s.approvers[0]?.name || 'approver');
+
+function approvalState(state) {
+  const s = String(state).toLowerCase();
+  if (s === 'approved') return green('approved');
+  if (s === 'rejected') return red('rejected');
+  if (s === 'requested') return yellow('waiting');
+  return dim(s);
 }
 
 // Form layout pieces that carry no answer: labels, breaks, container start/end, macros, UI pages.
@@ -435,6 +466,7 @@ function makeCommand(name, kind) {
           let form = [];
           let ritm;
           const journals = [loadJournal(ctx, kind.table, rec.sys_id, rec.number)];
+          const approvalIds = [rec.sys_id];
           if (kind.varPath) {
             const columns = Object.keys(kind.columns ?? {});
             const { apiFields, fill } = virtualRequest(kind, ['summary', ...columns]);
@@ -444,11 +476,16 @@ function makeCommand(name, kind) {
             for (const c of columns) if (filled[c]) rec[c] = filled[c];
             ritm = { sysId: extra[kind.ritmId], number: kind.table === 'sc_req_item' ? rec.number : rec.request_item };
             if (SYS_ID_RE.test(ritm.sysId || '')) {
-              if (kind.table !== 'sc_req_item') journals.push(loadJournal(ctx, 'sc_req_item', ritm.sysId, ritm.number));
+              if (kind.table !== 'sc_req_item') {
+                journals.push(loadJournal(ctx, 'sc_req_item', ritm.sysId, ritm.number));
+                approvalIds.push(ritm.sysId); // catalog approvals sit on the request item, not on its tasks
+              }
               form = await loadForm(ctx, ritm.sysId);
             }
           }
-          const activity = mergeJournal(...(await Promise.all(journals)));
+          const [approvalRows, ...journalEntries] = await Promise.all([loadApprovals(ctx, approvalIds), ...journals]);
+          const activity = mergeJournal(...journalEntries);
+          const approvals = approvalSteps(approvalRows);
           // Files attached to the record (and, for a catalog task, to its request item).
           const owners = [[rec.number, rec.sys_id], ...(ritm && SYS_ID_RE.test(ritm.sysId || '') && ritm.sysId !== rec.sys_id ? [[ritm.number, ritm.sysId]] : [])];
           const attachments = (
@@ -460,8 +497,8 @@ function makeCommand(name, kind) {
           } else {
             for (const e of activity) e.images = e.images.map((src) => ({ src }));
           }
-          if (outputMode(opts, 'table') === 'json') return printJSON({ ...rec, form, attachments, activity });
-          renderRecord(ctx, kind, rec, { form, attachments, activity, ritm, all: opts['all-fields'] });
+          if (outputMode(opts, 'table') === 'json') return printJSON({ ...rec, approvals, form, attachments, activity });
+          renderRecord(ctx, kind, rec, { form, attachments, activity, approvals, ritm, all: opts['all-fields'] });
           return;
         }
         case 'create': {
