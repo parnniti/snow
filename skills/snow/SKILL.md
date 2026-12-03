@@ -109,8 +109,10 @@ snow -c prod table update <table> <sys_id> -d '{"field":"value"}'
   label that is not on the form fail before anything is saved.
 
 - Reference and choice fields take display values (`--group "Service Desk"`, `-s state="Closed Complete"`).
-  ServiceNow silently ignores values it cannot map. `state`, `assign`, `close` and `approve` then
-  fail with "did not apply"; `create`/`update` print a warning. Fix the value to the exact label the form shows.
+  Before writing, `snow` looks up people and groups (`assigned_to`, `assignment_group`, `caller_id`,
+  `requested_by`) and checks choice labels against the form; a missing, ambiguous or unknown value fails
+  before anything is saved, and the error lists the valid labels. Other fields are compared after the
+  write: `state`, `assign`, `close` and `approve` fail with "did not apply", `create`/`update` warn.
 - `catalog order` checks mandatory variables and choice values first; the API itself does not. Reference
   variables take a name/email for users and groups, other tables need sys_ids. Copy them from an earlier
   request: `snow ritm get <SR> -o json` → `form[].raw`.
