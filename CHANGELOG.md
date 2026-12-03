@@ -6,6 +6,13 @@ version is 0.x, a minor bump may change output or defaults.
 Upgrade with `snow update` (0.4.0 and later). From 0.1.0 or 0.2.0, which have no `update` command, run
 `npm install -g @parnniti/snow@latest` once.
 
+## 0.8.10 - 2026-12-03
+
+### Added
+- `get` shows a **Resolution** section once a record has resolution data: resolution code, resolved
+  by/at, closed by/at, root cause and its detail, caused by, workaround, and the resolution notes in
+  full. Open records don't show it.
+
 ## 0.8.9 - 2026-12-02
 
 ### Changed

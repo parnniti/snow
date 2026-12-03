@@ -168,6 +168,8 @@ function renderRecord(ctx, kind, rec, { form, attachments, activity, approvals =
   out(`${bold(title)}  ${dim(rec.number)}`);
   out(status.join(dim(' • ')));
 
+  // Fields the Resolution section shows; kept out of the main field list.
+  const RESOLUTION_KEYS = new Set(['close_code', 'u_close_code', 'close_notes', 'resolved_by', 'resolved_at', 'closed_by', 'closed_at', 'u_root_cause', 'cause', 'u_root_cause_detail', 'caused_by', 'u_workaround_notes']);
   // Main fields, minus what the header already shows.
   const inHeader = new Set(['number', 'summary', 'state', 'priority', 'requester', 'details', 'opened_at', 'sys_updated_on']);
   if (rec.short_description === title) inHeader.add('short_description');
@@ -176,13 +178,30 @@ function renderRecord(ctx, kind, rec, { form, attachments, activity, approvals =
   const base = all ? [...kind.first, ...Object.keys(rec).filter((k) => !kind.first.includes(k)).sort()] : kind.first;
   const keys = [...base.filter((k) => k === 'short_description'), ...base.filter((k) => k !== 'short_description')];
   const pairs = keys
-    .filter((k) => !inHeader.has(k) && k in rec)
+    .filter((k) => !inHeader.has(k) && !RESOLUTION_KEYS.has(k) && k in rec)
     .map((k) => [humanLabel(k), fmtValue(rec[k]), k])
     .filter(([label, v]) => all || v !== '' || label === 'Assigned to')
     .map(([label, v, k]) => [label, v === '' ? dim('unassigned') : k === 'short_description' ? bold(v) : v]);
   if (pairs.length) {
     out();
     printPairs(pairs);
+  }
+
+  // How it was resolved / closed: shown whenever any of these fields is filled in.
+  const when = (by, at) => [fmtValue(rec[by] ?? ''), rec[at] && [ago(rec[at]), rec[at]].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
+  const resolution = [
+    ['Resolution code', fmtValue(rec.close_code ?? '') || fmtValue(rec.u_close_code ?? '')],
+    ['Resolved by', when('resolved_by', 'resolved_at')],
+    ['Closed by', when('closed_by', 'closed_at')],
+    ['Root cause', fmtValue(rec.u_root_cause ?? '') || fmtValue(rec.cause ?? '')],
+    ['Root cause detail', fmtValue(rec.u_root_cause_detail ?? '')],
+    ['Caused by', fmtValue(rec.caused_by ?? '')],
+    ['Workaround', fmtValue(rec.u_workaround_notes ?? '')],
+    ['Resolution notes', fmtValue(rec.close_notes ?? '')],
+  ].filter(([, v]) => v !== '');
+  if (resolution.length) {
+    printHeading('Resolution');
+    printPairs(resolution, '  ');
   }
 
   // Approval steps, as the portal lists them ("Step 1: … Approved by … at …").
