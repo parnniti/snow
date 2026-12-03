@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { joinQuery, orderClause, outputMode, parseSets, readData, splitFields } from './args.js';
 import { request } from './http.js';
 import { mergeJournal, parseJournal } from './journal.js';
-import { SYS_ID_RE, create, get, list, remove, resolveSysId, unappliedFields, update } from './table.js';
+import { SYS_ID_RE, checkChoices, create, formChoices, get, list, remove, resolveSysId, unappliedFields, update } from './table.js';
 import { copyOut, deleteAttachment, listAttachments, uploadAttachment } from './attachments.js';
 import { approvalSteps, loadApprovals } from './approvals.js';
 import { fmtValue, printBlocks, printHeading, printJSON, printPairs, printRecord, printTable, printTotalNote } from './output.js';
@@ -151,7 +151,7 @@ const COPIED = /^(\S+)'s comment\s*:\s*/;
  * Human view of one record, laid out like `gh issue view`: bold title and number, a status line, the
  * main fields with readable labels, then the request form, attachments and activity as sections.
  */
-function renderRecord(ctx, kind, rec, { form, attachments, activity, approvals = [], ritm, all }) {
+function renderRecord(ctx, kind, rec, { form, attachments, activity, approvals = [], choices = {}, ritm, all }) {
   const title = rec.summary || rec.short_description || rec.number;
   const requester = rec.requester || rec.requested_for || rec.caller_id || rec.requested_by || rec.opened_by;
   const pending = approvals.find((s) => s.state === 'Requested');
@@ -211,6 +211,7 @@ function renderRecord(ctx, kind, rec, { form, attachments, activity, approvals =
     else {
       out(`  ${dim('No cause has been identified yet.')}`);
       out(`  ${dim(`Set it: ${BIN} incident update ${rec.number} -s ${causeField}="<label>"${'u_root_cause_detail' in rec ? ' -s u_root_cause_detail="<what caused it>"' : ''}`)}`);
+      if (choices[causeField]) printPairs([['Labels', dim(choices[causeField].map((c) => c.label).join(', '))]], '  ');
       out(`  ${dim(`   or when resolving: ${BIN} incident resolve ${rec.number} --code "<label>" -m "<notes>" --cause "<label>" --cause-detail "<text>"`)}`);
     }
   }
@@ -220,6 +221,7 @@ function renderRecord(ctx, kind, rec, { form, attachments, activity, approvals =
     else {
       out(`  ${dim('Incident is not resolved yet.')}`);
       out(`  ${dim(`Resolve: ${BIN} incident resolve ${rec.number} --code "<resolution code>" -m "<resolution notes>"`)}`);
+      if (choices.close_code) printPairs([['Codes', dim(choices.close_code.map((c) => c.label).join(', '))]], '  ');
     }
   }
 
@@ -524,7 +526,11 @@ function makeCommand(name, kind) {
               form = await loadForm(ctx, ritm.sysId);
             }
           }
-          const [approvalRows, ...journalEntries] = await Promise.all([loadApprovals(ctx, approvalIds), ...journals]);
+          const [approvalRows, choices, ...journalEntries] = await Promise.all([
+            loadApprovals(ctx, approvalIds),
+            kind.table === 'incident' ? formChoices(ctx, kind.table) : {},
+            ...journals,
+          ]);
           const activity = mergeJournal(...journalEntries);
           const approvals = approvalSteps(approvalRows);
           // Files attached to the record (and, for a catalog task, to its request item).
@@ -538,8 +544,12 @@ function makeCommand(name, kind) {
           } else {
             for (const e of activity) e.images = e.images.map((src) => ({ src }));
           }
-          if (outputMode(opts, 'table') === 'json') return printJSON({ ...rec, approvals, form, attachments, activity });
-          renderRecord(ctx, kind, rec, { form, attachments, activity, approvals, ritm, all: opts['all-fields'] });
+          if (outputMode(opts, 'table') === 'json') {
+            // Incidents: the allowed cause / resolution code labels, so agents can fill the form correctly.
+            const allowed = Object.fromEntries(['u_root_cause', 'cause', 'close_code'].filter((f) => choices[f]).map((f) => [f, choices[f].map((c) => c.label)]));
+            return printJSON({ ...rec, approvals, ...(Object.keys(allowed).length ? { choices: allowed } : {}), form, attachments, activity });
+          }
+          renderRecord(ctx, kind, rec, { form, attachments, activity, approvals, choices, ritm, all: opts['all-fields'] });
           return;
         }
         case 'create': {
@@ -547,6 +557,7 @@ function makeCommand(name, kind) {
           const fields = writeFields(opts, kind, true);
           if (!fields.short_description) throw new Error('create needs -t/--title (short_description)');
           const expect = await resolveRefs(ctx, fields);
+          await checkChoices(ctx, kind.table, fields);
           const rec = await create(ctx, kind.table, fields);
           warnUnapplied(Object.fromEntries(Object.entries(fields).filter(([k]) => !(k in expect))), rec);
           mustApply(expect, rec);
@@ -557,6 +568,7 @@ function makeCommand(name, kind) {
           const fields = writeFields(opts, kind, false);
           if (!Object.keys(fields).length) throw new Error('update needs at least one field (-s k=v, -t, --group, ...)');
           const expect = await resolveRefs(ctx, fields);
+          await checkChoices(ctx, kind.table, fields);
           const rec = await update(ctx, kind.table, args[0], fields);
           warnUnapplied(Object.fromEntries(Object.entries(fields).filter(([k]) => !(k in expect))), rec);
           mustApply(expect, rec);
@@ -596,7 +608,7 @@ function makeCommand(name, kind) {
           const [id, ...words] = args;
           const label = words.join(' ');
           if (!id || !label) throw new Error(`usage: ${BIN} ${name} state <NUMBER|sys_id> <STATE LABEL> [-m WORK NOTE]`);
-          const fields = { state: label, ...(opts.message ? { work_notes: opts.message } : {}) };
+          const fields = await checkChoices(ctx, kind.table, { state: label, ...(opts.message ? { work_notes: opts.message } : {}) });
           const rec = await update(ctx, kind.table, id, fields);
           mustApply(fields, rec, ' Use the state label exactly as the form shows it.');
           log(`${rec.number}: state ${rec.state}`);
@@ -623,6 +635,7 @@ function makeCommand(name, kind) {
               else fields.cause = [opts.cause, opts['cause-detail']].filter(Boolean).join(': ');
             }
           }
+          await checkChoices(ctx, kind.table, fields);
           const rec = await update(ctx, kind.table, args[0], fields);
           mustApply(fields, rec, c.needsCode ? ' Check the close code / cause label on the form.' : '');
           log(`${rec.number}: ${rec.state}`);

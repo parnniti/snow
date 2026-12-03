@@ -6,6 +6,18 @@ version is 0.x, a minor bump may change output or defaults.
 Upgrade with `snow update` (0.4.0 and later). From 0.1.0 or 0.2.0, which have no `update` command, run
 `npm install -g @parnniti/snow@latest` once.
 
+## 0.8.12 - 2026-12-03
+
+### Fixed
+- Choice fields are checked against the form before a write (`create`, `update`, `state`, `close`,
+  `resolve --code/--cause`). A label that is not on the form used to be saved as a raw value that the
+  dropdown doesn't have, and the write looked applied; 0.8.11 wrongly said it would fail. It now fails
+  before anything is saved and lists the valid labels. Labels and values match in any case.
+
+### Added
+- `inc get` lists the allowed root cause labels and resolution codes under empty Cause and Resolution
+  sections; `-o json` adds `choices`.
+
 ## 0.8.11 - 2026-12-03
 
 ### Changed

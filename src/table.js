@@ -83,3 +83,52 @@ export function unappliedFields(sent, result) {
     .filter(([k, v]) => !norm(result[k]).startsWith(norm(v)))
     .map(([k, v]) => ({ field: k, sent: v, now: String(result[k] ?? '') }));
 }
+
+const metaCache = new Map();
+
+/**
+ * Choice lists of a table's form fields, from /api/now/ui/meta (readable where sys_choice is not).
+ * Returns { field: [{ value, label }] } for fields that have choices; {} when the endpoint is unavailable.
+ */
+export async function formChoices(ctx, table) {
+  const key = `${ctx.instance}|${table}`;
+  if (!metaCache.has(key)) {
+    metaCache.set(
+      key,
+      request(ctx, 'GET', `/api/now/ui/meta/${encodeURIComponent(table)}`).then(
+        (res) => {
+          const cols = res.data?.result?.columns ?? {};
+          const out = {};
+          for (const [f, c] of Object.entries(cols)) {
+            const list = (c.choices ?? []).filter((x) => x.value !== '' && x.value != null).map((x) => ({ value: String(x.value), label: String(x.label ?? x.value) }));
+            if (list.length) out[f] = list;
+          }
+          return out;
+        },
+        (e) => {
+          if (e.name === 'ApiError' && [403, 404].includes(e.status)) return {};
+          throw e;
+        },
+      ),
+    );
+  }
+  return metaCache.get(key);
+}
+
+/**
+ * String choice fields store an unknown label as a raw value, and the write looks applied. So match each
+ * sent choice field (label or value, any case) against the form's list and send its exact label (writes
+ * use display values); anything not in the list fails before the write.
+ */
+export async function checkChoices(ctx, table, fields) {
+  const choices = await formChoices(ctx, table);
+  const norm = (v) => String(v).trim().toLowerCase();
+  for (const [k, v] of Object.entries(fields)) {
+    const list = choices[k];
+    if (!list || typeof v !== 'string' || v === '') continue;
+    const hit = list.find((c) => norm(c.label) === norm(v)) || list.find((c) => norm(c.value) === norm(v));
+    if (!hit) throw new Error(`${k}: "${v}" is not a choice on the ${table} form. Use one of: ${list.map((c) => `"${c.label}"`).join(', ')}`);
+    fields[k] = hit.label;
+  }
+  return fields;
+}

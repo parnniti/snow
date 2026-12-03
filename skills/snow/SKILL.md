@@ -105,6 +105,8 @@ snow -c prod table update <table> <sys_id> -d '{"field":"value"}'
 - Incidents have **Cause** and **Resolution** sections in `inc get`, like the workspace form. When you
   work an incident, answer both: the cause goes in the cause fields (`--cause`/`--cause-detail`), the
   resolution in `--code` and `-m`. Don't put the cause only in a comment or in the resolution notes.
+  `inc get` lists the allowed cause labels and resolution codes (`-o json` → `choices`); writes with a
+  label that is not on the form fail before anything is saved.
 
 - Reference and choice fields take display values (`--group "Service Desk"`, `-s state="Closed Complete"`).
   ServiceNow silently ignores values it cannot map. `state`, `assign`, `close` and `approve` then
