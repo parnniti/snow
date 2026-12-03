@@ -6,6 +6,18 @@ version is 0.x, a minor bump may change output or defaults.
 Upgrade with `snow update` (0.4.0 and later). From 0.1.0 or 0.2.0, which have no `update` command, run
 `npm install -g @parnniti/snow@latest` once.
 
+## 0.8.11 - 2026-12-03
+
+### Changed
+- `inc get` always shows **Cause** and **Resolution** sections, like the incident workspace. When they
+  are empty it says so ("No cause has been identified yet.", "Incident is not resolved yet.") and prints
+  the command that fills them in. Other records show them only when something is filled in.
+
+### Added
+- `inc resolve --cause LABEL --cause-detail TEXT` sets the root cause (`u_root_cause` and
+  `u_root_cause_detail` where the instance has them, else `cause`) along with the resolution. A cause
+  label the form doesn't know fails with "did not apply".
+
 ## 0.8.10 - 2026-12-03
 
 ### Added

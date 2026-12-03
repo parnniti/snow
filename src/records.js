@@ -168,7 +168,7 @@ function renderRecord(ctx, kind, rec, { form, attachments, activity, approvals =
   out(`${bold(title)}  ${dim(rec.number)}`);
   out(status.join(dim(' • ')));
 
-  // Fields the Resolution section shows; kept out of the main field list.
+  // Fields the Cause and Resolution sections show; kept out of the main field list.
   const RESOLUTION_KEYS = new Set(['close_code', 'u_close_code', 'close_notes', 'resolved_by', 'resolved_at', 'closed_by', 'closed_at', 'u_root_cause', 'cause', 'u_root_cause_detail', 'caused_by', 'u_workaround_notes']);
   // Main fields, minus what the header already shows.
   const inHeader = new Set(['number', 'summary', 'state', 'priority', 'requester', 'details', 'opened_at', 'sys_updated_on']);
@@ -187,21 +187,40 @@ function renderRecord(ctx, kind, rec, { form, attachments, activity, approvals =
     printPairs(pairs);
   }
 
-  // How it was resolved / closed: shown whenever any of these fields is filled in.
-  const when = (by, at) => [fmtValue(rec[by] ?? ''), rec[at] && [ago(rec[at]), rec[at]].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
+  // Cause and Resolution, like the incident workspace. Incidents always show both (with how to fill
+  // them in); other records only when something is filled in.
+  const val = (...ks) => ks.map((k) => fmtValue(rec[k] ?? '')).find((v) => v !== '') ?? '';
+  const when = (by, at) => [val(by), rec[at] && [ago(rec[at]), rec[at]].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
+  const isIncident = kind.table === 'incident';
+  const cause = [
+    ['Root cause', val('u_root_cause', 'cause')],
+    ['Cause detail', val('u_root_cause_detail')],
+    ['Caused by', val('caused_by')],
+    ['Workaround', val('u_workaround_notes')],
+  ].filter(([, v]) => v !== '');
   const resolution = [
-    ['Resolution code', fmtValue(rec.close_code ?? '') || fmtValue(rec.u_close_code ?? '')],
+    ['Resolution code', val('close_code', 'u_close_code')],
     ['Resolved by', when('resolved_by', 'resolved_at')],
     ['Closed by', when('closed_by', 'closed_at')],
-    ['Root cause', fmtValue(rec.u_root_cause ?? '') || fmtValue(rec.cause ?? '')],
-    ['Root cause detail', fmtValue(rec.u_root_cause_detail ?? '')],
-    ['Caused by', fmtValue(rec.caused_by ?? '')],
-    ['Workaround', fmtValue(rec.u_workaround_notes ?? '')],
-    ['Resolution notes', fmtValue(rec.close_notes ?? '')],
+    ['Resolution notes', val('close_notes')],
   ].filter(([, v]) => v !== '');
-  if (resolution.length) {
+  const causeField = 'u_root_cause' in rec ? 'u_root_cause' : 'cause';
+  if (cause.length || isIncident) {
+    printHeading('Cause');
+    if (cause.length) printPairs(cause, '  ');
+    else {
+      out(`  ${dim('No cause has been identified yet.')}`);
+      out(`  ${dim(`Set it: ${BIN} incident update ${rec.number} -s ${causeField}="<label>"${'u_root_cause_detail' in rec ? ' -s u_root_cause_detail="<what caused it>"' : ''}`)}`);
+      out(`  ${dim(`   or when resolving: ${BIN} incident resolve ${rec.number} --code "<label>" -m "<notes>" --cause "<label>" --cause-detail "<text>"`)}`);
+    }
+  }
+  if (resolution.length || isIncident) {
     printHeading('Resolution');
-    printPairs(resolution, '  ');
+    if (resolution.length) printPairs(resolution, '  ');
+    else {
+      out(`  ${dim('Incident is not resolved yet.')}`);
+      out(`  ${dim(`Resolve: ${BIN} incident resolve ${rec.number} --code "<resolution code>" -m "<resolution notes>"`)}`);
+    }
   }
 
   // Approval steps, as the portal lists them ("Step 1: … Approved by … at …").
@@ -337,7 +356,7 @@ ${k.create ? `  ${BIN} ${name} create -t TITLE [--description T] [--group NAME] 
   ${BIN} ${name} comment <NUMBER|sys_id> <TEXT> [--work-note]
   ${BIN} ${name} assign <NUMBER|sys_id> [--to me|NAME] [--group NAME]       (no flags: assign to me)
   ${BIN} ${name} state <NUMBER|sys_id> <STATE LABEL> [-m WORK NOTE]         e.g. state SCTASK0010368 "Work in Progress"
-${k.close ? `  ${BIN} ${name} close <NUMBER|sys_id> [-m NOTES]${k.close.needsCode ? ' --code CLOSE_CODE' : ''} [--as STATE LABEL]   sets "${k.close.state}"${name === 'incident' ? ' (alias: resolve)' : ''}\n` : ''}  ${BIN} ${name} attach <NUMBER|sys_id> FILE... [--name NAME]
+${k.close ? `  ${BIN} ${name} close <NUMBER|sys_id> [-m NOTES]${k.close.needsCode ? ' --code CLOSE_CODE' : ''}${name === 'incident' ? ' [--cause LABEL] [--cause-detail TEXT]' : ''} [--as STATE LABEL]   sets "${k.close.state}"${name === 'incident' ? ' (alias: resolve)' : ''}\n` : ''}  ${BIN} ${name} attach <NUMBER|sys_id> FILE... [--name NAME]
   ${BIN} ${name} attachments <NUMBER|sys_id> [--out DIR]                     list (downloads to the cache; --out copies)
   ${BIN} ${name} detach <NUMBER|sys_id> <FILE NAME|attachment sys_id> --yes
   ${BIN} ${name} delete <NUMBER|sys_id> --yes
@@ -435,6 +454,8 @@ function makeCommand(name, kind) {
       message: { type: 'string', short: 'm' },
       code: { type: 'string' },
       as: { type: 'string' },
+      cause: { type: 'string' },
+      'cause-detail': { type: 'string' },
       name: { type: 'string' },
       out: { type: 'string' },
       yes: { type: 'boolean', short: 'y' },
@@ -591,8 +612,19 @@ function makeCommand(name, kind) {
           const fields = { state: opts.as || c.state };
           if (opts.code) fields[c.code] = opts.code;
           if (opts.message) fields[c.notes] = opts.message;
+          // Incident cause fields (u_root_cause/u_root_cause_detail where the instance has them, else cause).
+          if (opts.cause !== undefined || opts['cause-detail'] !== undefined) {
+            if (kind.table !== 'incident') throw new Error('--cause/--cause-detail are for incidents');
+            const cur = await get(ctx, kind.table, args[0], { fields: ['u_root_cause', 'u_root_cause_detail', 'cause'] });
+            const custom = 'u_root_cause' in cur;
+            if (opts.cause !== undefined) fields[custom ? 'u_root_cause' : 'cause'] = opts.cause;
+            if (opts['cause-detail'] !== undefined) {
+              if (custom) fields.u_root_cause_detail = opts['cause-detail'];
+              else fields.cause = [opts.cause, opts['cause-detail']].filter(Boolean).join(': ');
+            }
+          }
           const rec = await update(ctx, kind.table, args[0], fields);
-          mustApply(fields, rec, c.needsCode ? ' Check the close code label on the form.' : '');
+          mustApply(fields, rec, c.needsCode ? ' Check the close code / cause label on the form.' : '');
           log(`${rec.number}: ${rec.state}`);
           return outputMode(opts, 'table') === 'json' ? printJSON(rec) : undefined;
         }

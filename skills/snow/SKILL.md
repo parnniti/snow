@@ -87,7 +87,9 @@ that other people see and that may notify requesters. Before any write:
 snow -c prod task assign <NUMBER>                          # to me (or --to "Jane Doe", --group "Service Desk")
 snow -c prod task state <NUMBER> "Work in Progress" -m "Started"
 snow -c prod task close <NUMBER> -m "Done: <what was done>"  # Closed Complete (--as "Closed Incomplete")
-snow -c prod inc resolve <NUMBER> --code "<close code label>" -m "<resolution notes>"
+snow -c prod inc resolve <NUMBER> --code "<close code label>" -m "<resolution notes>" \
+  --cause "<root cause label>" --cause-detail "<what caused it, with evidence>"
+snow -c prod inc update <NUMBER> -s u_root_cause="<label>" -s u_root_cause_detail="..."   # cause only
 snow -c prod task comment <NUMBER> "Customer-visible comment"
 snow -c prod task comment <NUMBER> "Internal note" --work-note
 snow -c prod task attach <NUMBER> evidence.png report.pdf
@@ -99,6 +101,10 @@ snow -c prod catalog order "<item name>" -s var=value ... --dry-run
 snow -c prod inc create -t "Short description" --description "..." --group "Service Desk" --urgency 2 --impact 2
 snow -c prod table update <table> <sys_id> -d '{"field":"value"}'
 ```
+
+- Incidents have **Cause** and **Resolution** sections in `inc get`, like the workspace form. When you
+  work an incident, answer both: the cause goes in the cause fields (`--cause`/`--cause-detail`), the
+  resolution in `--code` and `-m`. Don't put the cause only in a comment or in the resolution notes.
 
 - Reference and choice fields take display values (`--group "Service Desk"`, `-s state="Closed Complete"`).
   ServiceNow silently ignores values it cannot map. `state`, `assign`, `close` and `approve` then
